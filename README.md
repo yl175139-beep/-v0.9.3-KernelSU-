@@ -1,6 +1,6 @@
 # 澎湃充电加速助手 KernelSU 模块
 
-澎湃充电加速助手（设备端）：**仅原装/快充头生效**的可逆充电加速（v0.9.3 四挡预设 `BOOST_MODE`：**原厂**不改动 / **均衡**=buck 12000mA + CP 22000mA + 恒压 4560mV + CP 启动 x8 / **狂暴**（默认，最快速）=buck 14000mA + CP 26000mA + 恒压 4600mV + CP 启动 x8 + chgctl.ko 全程 hook 全开 / **自定义**=自行调参数并带上下限；MCA 投票 + chgctl.ko，参考 chgctl-17Pro）+ 过温监控 + 满电保护 + **设备端可视化控制台（WebUI）**。开机自动启动守护进程。
+澎湃充电加速助手（设备端）：**仅原装/快充头生效**的可逆充电加速（v0.9.5 四挡预设 `BOOST_MODE`：**原厂**不改动 / **均衡**=buck 12000mA + CP 22000mA + 恒压 4560mV + CP 启动 x8 / **狂暴**（默认，最快速）=buck 14000mA + CP 26000mA + 恒压 4600mV + CP 启动 x8 + chgctl.ko 全程 hook 全开 / **自定义**=自行调参数并带上下限；MCA 投票 + chgctl.ko，参考 chgctl-17Pro）+ 过温监控 + 满电保护 + **设备端可视化控制台（WebUI）**。开机自动启动守护进程。
 
 > **v0.7.0 起已移除电量/温度伪装功能**（framework `dumpsys` 上报值伪装与 sysfs 深度层覆盖均已删除）；升级安装会自动清理旧版本残留的伪装状态与挂载点。
 >
@@ -16,27 +16,30 @@
 
 > **v0.9.0 多机型兼容**：找不到 MCA 节点（`business-votable` / `wired_thermal_remove`）的**小米 13 及以后机型**自动切换到**通用 sysfs 兼容通道**：写入 `constant_charge_current_max`（≤12000mA）、`input_current_limit`（≤6000mA）、把 `charge_control_limit` 提到节点自身上限；适配器判定也增加 `usb/{real_type,type,voltage_now,current_max}` 回退。写入均回读校验，关闭 / 拔电 / 满电 / 过温自动还原原值；`status` / WebUI 显示“加速通道: MCA 投票 / 通用 sysfs / 未检测到”。该通道未在旧机型逐一实测，属实验性兼容。
 >
-> **v0.9.1 机型范围收紧**：通用 sysfs 通道**仅限小米 13 及以后机型**（`ro.product.first_api_level ≥ 33`，缺失时按市场名匹配 Xiaomi 13/14/15/16/17、Redmi K60/K70/K80/K90、Redmi Note 13/14/15、Redmi Turbo、POCO F5/F6/F7）；早于小米 13 的机型直接判定为 `none`，不写任何节点。
+> **v0.9.1 机型范围收紧**：通用 sysfs 通道**仅限小米 13 及以后机型**（`ro.product.first_api_level ≥ 33`，缺失时按市场名匹配 Xiaomi 13/14/15/17、Redmi K60/K70/K80/K90、Redmi Note 13/14/15、Redmi Turbo、POCO F5/F6/F7）；早于小米 13 的机型直接判定为 `none`，不写任何节点。
 >
-> **v0.9.2 机型方案判定**：新增 `device_family`，按机型家族决定快充方案：**小米 17 系列**只走 MCA 投票 + chgctl.ko（找不到 MCA 节点时不降级到 legacy）；**小米 13~16 / Redmi K60~K90 / Redmi Note 13~15 / Redmi Turbo / POCO F5~F7** 走通用 sysfs；更早机型不支持。同时删除早于小米 13 时代的 `apply_plan` 启动写入 `charge_control_limit` 逻辑。`status` 新增“机型方案”，`web-status` 输出 `device_family` / `device_family_label`。
+> **v0.9.2 机型方案判定**：新增 `device_family`，按机型家族决定快充方案：**小米 17 系列**只走 MCA 投票 + chgctl.ko（找不到 MCA 节点时不降级到 legacy）；**小米 13~15 / Redmi K60~K90 / Redmi Note 13~15 / Redmi Turbo / POCO F5~F7** 走通用 sysfs；更早机型不支持。同时删除早于小米 13 时代的 `apply_plan` 启动写入 `charge_control_limit` 逻辑。`status` 新增“机型方案”，`web-status` 输出 `device_family` / `device_family_label`。
 >
 > **v0.9.3 多 chgctl.ko 池**：支持把针对不同内核编译的模块放在 `bin/` 下，命名为 `chgctl.ko` 或 `chgctl-<内核版本>.ko`（如 `chgctl-6.12.69-android16-6-xxx-4k.ko`），守护进程按 `vermagic` 与本机 `uname -r` 自动挑选匹配的那个加载；都不匹配时回落到 `bin/chgctl.ko` 并按原有逻辑回退用户态。`web-status` 输出 `cpboost_ko` 显示当前选中的文件。**模块不会在手机上自动编译或改写 `chgctl.ko`**（原因见下文“关于 chgctl.ko 适配”）。
+>
+> **v0.9.4 通用 sysfs 通道与诊断增强**：针对小米 13 澎湃 OS4 实测日志中 `constant_charge_current_max` 写入被驱动夹断/忽略、`charge_control_limit` 与 `input_current_limit` 不可写的问题：① 电流/输入节点改为**多候选依次探测**（`constant_charge_current_max` / `constant_charge_current`、`usb/input_current_limit` / `battery/input_current_limit` / `usb/current_max` / `usb|battery/input_current_max`），驱动把值夹断到低于目标但高于原值时**按实际值视为生效**；② 不再写 `charge_control_limit`（它是限流挡位而非加速接口）；③ 未挂载 debugfs 的机型自动**临时挂载 debugfs 探测 `business-votable`**（按内核版本只试一次，找到则保留并优先走 MCA，找不到立即卸载）；④ 适配器判定修正 `real_type=Unknown` 大小写归一、`power_max` 以 W 为单位（33/67）时自动换算为 mW；⑤ 新增 `diag` 命令，导出报告自动附带节点诊断（节点名/值/权限/候选/失败原因），写入全部被忽略时 `status` 显示具体原因而不再反复刷 WARN。
+>
+> **v0.9.5 WebUI 翻页式改版**：控制台不再是一条长页，改为**底部导航栏 + 三页翻页**（参考移动端应用底栏样式）：**首页**显示充电主要信息（实时指标、实时曲线、监控守护、设备与适配诊断）；**模式**页显示四挡预设/自定义参数与运行日志、导出报告；**关于**页显示开发者信息（酷安 `@酷安lll000`）、GitHub 开源地址与反馈群链接（点击可打开）。顶栏新增提示“加速效果在电量低于 70% 最明显，电量越高（尤其 80% / 90% 以上）进入恒压阶段后会自然放缓”。脚本/配置/加速逻辑不变。
 
 > **v0.8.4 新增本机兼容性检测**：加载 `chgctl.ko` 前核对 vermagic 是否等于本机内核（`uname -r`）；缺失、vermagic 不匹配或加载失败（内核/CRC 不一致）时不再反复尝试 `insmod`，自动回退为**仅用户态加速**（MCA 投票 + sysfs 节点，buck / CP / 恒压与温控解除照常生效，仅无 CP 启动加速与全程 hook）。`status` / `boost status` 显示“CP 内核检测”，`web-status` 输出 `cpboost_compat` / `cpboost_compat_reason`，WebUI 摘要给出回退原因；更换匹配本机内核的 `chgctl.ko` 或 OTA 换内核后自动重新检测。
 
 ## 安装
-KernelSU 管理器 → 模块 → 从本地安装 → 选择 `charge-booster-ksu-v0.9.3.zip` → 重启。
+KernelSU 管理器 → 模块 → 从本地安装 → 选择 `charge-booster-ksu-v0.9.5.zip` → 重启。
 
 ## 可视化控制台（WebUI）
-模块自带 `webroot/index.html`，安装后 **KernelSU 管理器 → 模块 → 澎湃充电加速助手卡片 →「打开」**（WebUI 按钮）即可直接在手机上看到控制界面，不需要电脑 / ADB：
+模块自带 `webroot/index.html`，安装后 **KernelSU 管理器 → 模块 → 澎湃充电加速助手卡片 →「打开」**（WebUI 按钮）即可直接在手机上看到控制界面，不需要电脑 / ADB。v0.9.5 起为**翻页式界面**：顶栏提示“加速效果在电量低于 70% 最明显”，底部导航栏切换三页：
 
-- 实时指标：充电功率、电流、电压、温度、电量，每 2 秒刷新
-- 实时曲线：温度 + 充电功率 + 温度上限虚线
-- 监控守护：启动/停止守护进程、模块启用开关、采样间隔
+- **首页**：实时指标（充电功率、电流、电压、温度、电量，每 2 秒刷新）、实时曲线（温度 + 充电功率 + 温度上限虚线）、监控守护（启动/停止守护进程、模块启用开关、采样间隔）、设备与适配诊断（机型、系统、快充协商、限流节点、诚实结论）
+- **模式**：充电加速（四挡预设 · 仅原装快充头）与自定义参数、运行日志、导出报告到 `/sdcard/Download/`
+- **关于**：开发者信息（酷安 `@酷安lll000`）、GitHub 开源地址 `https://github.com/yl175139-beep/-v0.9.3-KernelSU-`、反馈群链接 `https://qm.qq.com/q/DHkTtQY8h2`（点击链接加入群聊【澎湃充电加速反馈】）
+
 - 充电加速（四挡预设 · 仅原装快充头）：显示适配器判定（real_type / quick_charge_type / power_max），启用开关与 **原厂 / 均衡 / 狂暴 / 自定义** 四个挡位按钮（当前挡位高亮并显示说明）；自定义挡位可编辑 buck / CP / 恒压 / CP 启动倍率 / 过温退出 / 恢复温度 / 温控解除 / 全程快充，输入框带上下限；并显示 debugfs 节点、effective 值、chgctl.ko 参数与运行计数（cp_active / cp_peak / taper_nulled / fcc_forced / tune_boosted / ov_rewrites / thermal_ignored）
 - 满电保护：真实电量 100% 自动还原全部加速节点
-- 设备与适配诊断（机型、系统、快充协商、限流节点、诚实结论）
-- 运行日志 + 导出报告到 `/sdcard/Download/`
 
 > 需要 KernelSU 管理器版本支持 Module WebUI（`webroot` 目录）；页面通过管理器注入的 `ksu.exec` 以 root 执行本模块脚本。普通浏览器打开页面不会执行任何命令。
 
@@ -79,7 +82,7 @@ KernelSU 管理器 → 模块 → 从本地安装 → 选择 `charge-booster-ksu
 | 机型家族 | 判定依据（市场名/型号） | 快充方案 | 写入节点 |
 |---|---|---|---|
 | `xiaomi17` | `Xiaomi 17` / `17 Max` / `17 Pro` / `17 Ultra` | `mca`（只走 MCA，找不到 `business-votable` 时返回 `none`，不降级 legacy） | `wired_thermal_remove` + `buck_charge_curr` / `curr_max` / `term_volt`，内核匹配时加载 `chgctl.ko` |
-| `xiaomi13_16` | `Xiaomi 13` / `14` / `15` / `16` | `legacy` | `battery/constant_charge_current_max`（或 `constant_charge_current`）、`usb/input_current_limit`（或 `battery/input_current_limit`、`usb/current_max`）、`battery/charge_control_limit` → `charge_control_limit_max`；上限 buck 12000mA、input 6000mA |
+| `xiaomi13_15` | `Xiaomi 13` / `14` / `15` | `legacy` | `battery/constant_charge_current_max`（或 `constant_charge_current`）、`usb/input_current_limit`（或 `battery/input_current_limit`、`usb/current_max`、`usb/input_current_max`、`battery/input_current_max`）；上限 buck 12000mA、input 6000mA；多候选依次探测，驱动夹断按实际值生效 |
 | `redmi_k` | `Redmi K60` / `K70` / `K80` / `K90` | `legacy` | 同上 |
 | `redmi_note` | `Redmi Note 13` / `14` / `15` | `legacy` | 同上 |
 | `redmi_turbo` | `Redmi Turbo` | `legacy` | 同上 |
@@ -87,14 +90,15 @@ KernelSU 管理器 → 模块 → 从本地安装 → 选择 `charge-booster-ksu
 | `xiaomi_other` | 市场名未细分，但 `ro.product.first_api_level ≥ 33` 且为小米/红米/POCO | `legacy`（节点存在时） | 同上 |
 | `other` | 早于小米 13 或非小米/红米 | `none` | 不写任何节点 |
 
-- 通用 sysfs 通道的电流按当前值自动识别 mA / µA，写入后回读校验，驱动忽略只告警不刷屏；不改恒压、不加载 `chgctl.ko`。
+- 通用 sysfs 通道的电流按当前值自动识别 mA / µA，写入后回读校验，驱动夹断按实际值生效、完全忽略只告警不刷屏（原因写入 `legacy.fail`，`status` / `diag` 可见）；不再写 `charge_control_limit`（限流挡位不是加速接口）；不改恒压、不加载 `chgctl.ko`。
+- 未挂载 debugfs 的机型会自动尝试临时挂载 debugfs 探测 `business-votable`（按内核版本只试一次；找到则保留并优先走 MCA，找不到立即卸载；卸载模块时清理挂载点）。
 - 适配器判定同样有回退：缺少 `qcom-battery` / `xm_power` 字段时读取 `usb/real_type` / `usb/type`（自动去掉 `USB_` 前缀，使 `USB_SDP` 等也能被正确排除）、`usb/voltage_now`、`usb/power_max`、`usb/quick_charge_type`、`battery/real_type` 等；仍需已协商快充证据（`quick_charge_type ≠ 0`、`power_max ≥ 15W` 或 USB 电压 ≥ 6V），SDP / CDP / 普通 5V 口仍不加速。
-- 写入前把原始值记录在 `boost.state`（`legacy_buck` / `legacy_input` / `legacy_ccl`），关闭加速、拔电、满电、过温、停止守护时恢复原值；驱动忽略写入（回读不一致）时不会标记生效，也不会每轮刷日志。
+- 写入前把原始值记录在 `boost.state`（`legacy_buck` / `legacy_input` 以及实际写入的 `*_path`），关闭加速、拔电、满电、过温、停止守护时恢复原值；驱动忽略写入（回读未变化）时不会标记生效，也不会每轮刷日志。
 - 兼容通道只作用于用户态 sysfs，`chgctl.ko` 在非本机内核上仍会被兼容性检测拦下并回退，不会尝试加载。
 
 ### 关于 chgctl.ko 适配（为什么不在手机上自动编译/改写）
 
-`chgctl.ko` 与本机内核强绑定：除了 `vermagic` 必须等于 `uname -r`，还需要 `__versions` 中每个导入符号的 CRC 与内核导出一致；它的 kprobe hook 目标（`strategy_buckchg_charge_limit`、`mca_vote` 等）只存在于小米 17 系列这代 MCA 充电栈内核中，小米 13~16、Redmi K/Note 等旧架构内核里根本没有这些函数。因此：
+`chgctl.ko` 与本机内核强绑定：除了 `vermagic` 必须等于 `uname -r`，还需要 `__versions` 中每个导入符号的 CRC 与内核导出一致；它的 kprobe hook 目标（`strategy_buckchg_charge_limit`、`mca_vote` 等）只存在于小米 17 系列这代 MCA 充电栈内核中，小米 13~15、Redmi K/Note 等旧架构内核里根本没有这些函数。因此：
 
 - **不能在手机上自动编译**：手机没有内核头文件、交叉编译工具链和 `chgctl` 源码，只有二进制 `.ko`。
 - **不建议自动改写 vermagic / CRC**：即使强行改掉字符串或 CRC，结构体布局、符号签名、hook 目标缺失也会导致加载失败甚至内核崩溃；在非 MCA 内核上即使加载成功也无 hook 可挂，没有意义。
@@ -159,7 +163,8 @@ sh .../charge-booster.sh set RESUME_TEMP_C 36
 sh .../charge-booster.sh boost status             # 查看当前挡位、参数、适配器判定、debugfs 节点与 effective 值
 sh .../charge-booster.sh boost on | off           # 立即启用/关闭充电加速并还原节点（原厂模式不允许 on）
 sh .../charge-booster.sh log 100
-sh .../charge-booster.sh export                   # 导出到 /sdcard/Download/
+sh .../charge-booster.sh diag                   # 节点诊断（值/权限/候选/失败原因）
+sh .../charge-booster.sh export                 # 导出到 /sdcard/Download/（含节点诊断）
 ```
 白名单：`ENABLED` / `MONITOR_INTERVAL` / `BOOST_ENABLE` / `BOOST_MODE`，以及仅 `custom` 挡位可改的 `BOOST_THERMAL_REMOVE` / `BOOST_BUCK_MA` / `BOOST_CP_MA` / `BOOST_TERM_VOLT_MV` / `CP_BOOST_FACTOR` / `CP_FULL_BOOST` / `TARGET_TEMP_C` / `RESUME_TEMP_C`。KernelSU 管理器的「执行」按钮（action.sh）会显示状态。
 
